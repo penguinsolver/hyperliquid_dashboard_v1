@@ -1,0 +1,54 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      - POSTGRES_USER=hyperliquid
+      - POSTGRES_PASSWORD=hyperliquid_pass
+      - POSTGRES_DB=hyperliquid_dashboard
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  backend:
+    build: 
+      context: ./backend
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://hyperliquid:hyperliquid_pass@db:5432/hyperliquid_dashboard
+    depends_on:
+      - db
+
+  # We will treat the worker as a separate service eventually, 
+  # but for MVP dev mode, we can run it inside backend or as a separate container
+  worker:
+    build:
+      context: ./backend
+    command: python -m app.ingestion.worker
+    volumes:
+      - ./backend:/app
+    environment:
+      - DATABASE_URL=postgresql://hyperliquid:hyperliquid_pass@db:5432/hyperliquid_dashboard
+    depends_on:
+      - db
+
+  frontend:
+    image: node:18-alpine
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "5173:5173"
+    # Overwrite the command to keep the container running if needed, 
+    # or use the dev server command.
+    command: sh -c "if [ -f package.json ]; then npm install && npm run dev -- --host; else echo 'No package.json found, waiting...' && tail -f /dev/null; fi"
+
+volumes:
+  postgres_data:
