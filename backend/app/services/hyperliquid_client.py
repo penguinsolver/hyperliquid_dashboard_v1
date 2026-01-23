@@ -105,3 +105,25 @@ class HyperliquidClient:
              "user": address, 
              "startTime": start_time
          }, weight=5)
+
+    async def get_leaderboard(self) -> Dict[str, Any]:
+        """
+        Fetch the public leaderboard snapshot.
+        Returns a dict with 'leaderboardRows' containing all timeframes.
+        """
+        # This is a different host, so we use a direct request or a separate client instance?
+        # reusing httpx client with absolute URL overrides base_url
+        url = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard"
+        
+        # Rate limit? It's a static file/snapshot usually. 
+        # But we should still be polite.
+        await self.rate_limiter.acquire(weight=10)
+        
+        try:
+            response = await self.client.get(url)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError as e:
+            logger.error(f"Failed to fetch leaderboard: {e}")
+            raise
+

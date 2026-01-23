@@ -1,3 +1,4 @@
+
 from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, BigInteger, JSON, Index, UniqueConstraint
 from sqlalchemy.sql import func
 from .database import Base
@@ -7,7 +8,8 @@ class TrackedWallet(Base):
 
     address = Column(String, primary_key=True, index=True)
     is_pinned = Column(Boolean, default=False)
-    status = Column(String, default="active") # active, inactive, error
+    status = Column(String, default="active") # active, inactive, error, skipped
+    skip_reason = Column(String, nullable=True) # New field
     
     is_backfilled = Column(Boolean, default=False)
     
@@ -19,6 +21,27 @@ class TrackedWallet(Base):
     last_funding_ts = Column(BigInteger, default=0)
     last_ledger_ts = Column(BigInteger, default=0)
     last_state_ts = Column(BigInteger, default=0)
+
+class LeaderboardEntry(Base):
+    __tablename__ = "leaderboard_entries"
+    
+    # Composite PK: Address + Window (+ Rank? No, Rank changes, Address+Window unique per snapshot?)
+    # User said: "address, window, rank, metric_value, fetched_at"
+    # We might want to clear this table on every fetch or store history.
+    # Storing history is safer? But might grow large.
+    # Let's add an ID for safety and composite Index.
+    
+    id = Column(Integer, primary_key=True, index=True)
+    address = Column(String, index=True)
+    window = Column(String, index=True) # '7d', '30d'
+    rank = Column(Integer)
+    metric_value = Column(Float) # PnL or ROI value
+    roi = Column(Float) # Explicit ROI
+    fetched_at = Column(DateTime(timezone=True), server_default=func.now())
+    
+    __table_args__ = (
+        Index('idx_leaderboard_window_rank', 'window', 'rank'),
+    )
 
 class RawFill(Base):
     __tablename__ = "raw_fills"
@@ -150,3 +173,41 @@ class LeaderboardSnapshot(Base):
     
     # Audit trail
     filter_config = Column(JSON) # Weights, thresholds used
+
+
+class CandidateWallet(Base):
+    """
+    Discovered wallet candidates for the discovery leaderboard.
+    These are wallets found from external sources (seed lists, community submissions)
+    that can be promoted to TrackedWallet for full data ingestion.
+    """
+    __tablename__ = "candidate_wallets"
+    
+    address = Column(String, primary_key=True, index=True)
+    first_seen = Column(DateTime(timezone=True), server_default=func.now())
+    last_seen = Column(DateTime(timezone=True), onupdate=func.now())
+    source = Column(String, default='seed')  # 'seed', 'manual', 'community', 'vault'
+    status = Column(String, default='candidate')  # 'candidate', 'tracked', 'rejected'
+    notes = Column(String, nullable=True)
+    
+    # Cached metrics for quick leaderboard display (updated periodically)
+    cached_equity = Column(Float, nullable=True)
+    cached_pnl_7d = Column(Float, nullable=True)
+    cached_roi_7d = Column(Float, nullable=True)
+    cached_trade_count = Column(Integer, nullable=True)
+    metrics_updated_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class DiscoveryRun(Base):
+    """
+    Audit log for discovery operations (seeding, community imports, etc.)
+    """
+    __tablename__ = "discovery_runs"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    run_ts = Column(DateTime(timezone=True), server_default=func.now())
+    count_added = Column(Integer, default=0)
+    count_updated = Column(Integer, default=0)
+    data_source = Column(String)  # 'seed_init', 'manual_add', 'community_import'
+    notes = Column(String, nullable=True)
+    error = Column(String, nullable=True)
